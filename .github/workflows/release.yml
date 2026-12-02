@@ -1,0 +1,60 @@
+name: Publish verified release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing reviewed version tag pointing at the deployed commit (vMAJOR.MINOR.PATCH)"
+        type: string
+        required: true
+      data_smoke_passed:
+        description: "I verified real tender, award, matching, and draft results for this deployment"
+        type: boolean
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && vars.RELEASE_ENABLED == 'true' && inputs.data_smoke_passed
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: dhrubobid-production
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      deployments: read
+    environment:
+      name: production-release
+    steps:
+      - name: Verify current deployment and publish the existing reviewed tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SITE: ${{ vars.PRODUCTION_SITE }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ $SITE =~ ^([A-Za-z0-9-]+\.)+[A-Za-z0-9-]+$ ]]
+          # No releases can be created for pending, failed, rolled-back or older deployments.
+          endpoint="repos/$GITHUB_REPOSITORY"
+          deployment=$(gh api --method GET "$endpoint/deployments" -f environment=production -f per_page=1 | jq -e '.[0]')
+          deployment_id=$(jq -er '.id' <<< "$deployment")
+          deployed_sha=$(jq -er '.sha' <<< "$deployment")
+          status=$(gh api "$endpoint/deployments/$deployment_id/statuses" | jq -er '.[0].state')
+          [[ $status == success ]] || { echo "Latest production deployment did not succeed" >&2; exit 1; }
+          gh api "$endpoint/git/ref/tags/$TAG" --silent
+          tag_commit=$(gh api "$endpoint/commits/$TAG" --jq .sha)
+          [[ $tag_commit == "$deployed_sha" ]] || { echo "Tag does not match deployed commit" >&2; exit 1; }
+          curl --proto '=https' --fail --silent --show-error --max-time 20 "https://$SITE/api/v1/health/ready" >/dev/null
+          curl --proto '=https' --fail --silent --show-error --max-time 20 "https://$SITE/openapi.json" |
+            jq -e '.paths | has("/api/v1/tenders") and has("/api/v1/drafts/generate")' >/dev/null
+          {
+            printf '* Verified production commit: `%s`\n' "$deployed_sha"
+            printf '* API: https://%s/api/v1\n* Swagger UI: https://%s/docs\n' "$SITE" "$SITE"
+            printf '* Observed live smoke: authenticated real data, matching and draft; no bid submission.\n'
+          } > "$RUNNER_TEMP/release-summary.md"
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
+            --notes-file "$RUNNER_TEMP/release-summary.md" --title "DhruboBid AI $TAG"

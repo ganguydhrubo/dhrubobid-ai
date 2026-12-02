@@ -1,0 +1,56 @@
+name: dhrubobid
+
+services:
+  api:
+    image: ${API_IMAGE:?immutable backend image is required}
+    env_file:
+      - ${APP_ENV_FILE:?absolute path to the private API environment file}
+    environment:
+      ENVIRONMENT: production
+      SCHEDULER_ENABLED: "false"
+      FORWARDED_ALLOW_IPS: "172.30.93.2"
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    networks: [backend]
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/v1/health/ready', timeout=6).read()"
+      interval: 15s
+      timeout: 8s
+      retries: 6
+      start_period: 30s
+
+  web:
+    image: ${WEB_IMAGE:?immutable frontend image is required}
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?public host without a scheme}
+    ports:
+      - "80:80"
+      - "443:443"
+    restart: unless-stopped
+    networks:
+      backend:
+        ipv4_address: 172.30.93.2
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+
+networks:
+  backend:
+    ipam:
+      config:
+        - subnet: 172.30.93.0/24
+
+volumes:
+  caddy_data:
+  caddy_config:

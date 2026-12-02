@@ -1,0 +1,16 @@
+DhruboBid AI is independently branded and is not operated or endorsed by
+the upstream authors. It contains modified code from BidPilot:
+https://github.com/GiorgosPanagopoulos/bidpilot
+
+Upstream copyright (c) 2025 Georgios Panagopoulos. The original MIT
+copyright and permission notice is retained in LICENSE.
+
+TED, Diavgeia, GeM and CPPP are independent source services. DhruboBid AI
+is not endorsed by the Government of India, GeM, or NIC. Their notices, documents
+and data are not licensed by this software's MIT license. Preserve source
+links, respect applicable reuse and personal-data terms, and do not assume
+an attachment is cleared for republication.
+
+The default embedding model is downloaded separately and has its own
+license and notices. See the model card for
+sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2.

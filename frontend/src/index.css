@@ -1,0 +1,114 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-canvas: #f4f7fc;
+  --color-surface: #ffffff;
+  --color-sunken: #edf2fa;
+  --color-line: #dce5f2;
+  --color-line-strong: #c4d3e7;
+  --color-ink: #13233c;
+  --color-ink-2: #354561;
+  --color-muted: #536179;
+  --color-faint: #68758b;
+
+  --color-accent: #1644a0;
+  --color-accent-hover: #10367f;
+  --color-accent-soft: #e6efff;
+  --color-accent-ink: #132d59;
+
+  --color-ok: #15803d;
+  --color-ok-soft: #e8f5ec;
+  --color-warn: #b45309;
+  --color-warn-soft: #fdf3e4;
+  --color-bad: #b91c1c;
+  --color-bad-soft: #fbeaea;
+
+  --color-on-accent: #ffffff;
+  --color-brand: #1644a0;
+  --color-brand-panel: #132d59;
+}
+
+/* Same names, darker values: every utility reads the variables. */
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --color-canvas: #10192a;
+  --color-surface: #172339;
+  --color-sunken: #202f48;
+  --color-line: #2c3d58;
+  --color-line-strong: #475b78;
+  --color-ink: #e8eef9;
+  --color-ink-2: #c4d0e2;
+  --color-muted: #a4b3ca;
+  --color-faint: #8b9bb4;
+
+  --color-accent: #8dc6ff;
+  --color-accent-hover: #b3dcff;
+  --color-accent-soft: #223d64;
+  --color-accent-ink: #c6e5ff;
+
+  --color-ok: #4ade80;
+  --color-ok-soft: #142a1c;
+  --color-warn: #f5b544;
+  --color-warn-soft: #2e2413;
+  --color-bad: #f87171;
+  --color-bad-soft: #331a1a;
+
+  --color-on-accent: #0e2443;
+  --color-brand-panel: #122442;
+}
+
+@layer base {
+  html {
+    -webkit-font-smoothing: antialiased;
+    color-scheme: light;
+  }
+
+  body {
+    margin: 0;
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-feature-settings: "cv11", "ss01";
+  }
+
+  ::selection {
+    background: var(--color-accent-soft);
+    color: var(--color-accent-ink);
+  }
+
+  input:-webkit-autofill,
+  input:-webkit-autofill:hover,
+  input:-webkit-autofill:focus {
+    -webkit-box-shadow: 0 0 0 1000px var(--color-surface) inset;
+    -webkit-text-fill-color: var(--color-ink);
+    transition: background-color 9999s ease-out;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+}
+
+@utility tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--color-line-strong);
+  border-radius: 4px;
+  border: 2px solid var(--color-canvas);
+}
+
+/* iOS Safari centers the value of an appearance-none date input. */
+input[type="date"]::-webkit-date-and-time-value {
+  text-align: left;
+}

@@ -1,0 +1,26 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+dist/
+build/
+.venv/
+venv/
+env/
+.env
+/chroma_data/
+/models/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+*.log
+.DS_Store
+.secrets.baseline
+node_modules/
+frontend/dist/
+
+# local env overrides
+*.local
+.env.atlas
+.vscode/
+*.tsbuildinfo

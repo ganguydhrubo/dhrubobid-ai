@@ -1,0 +1,185 @@
+name: CI and delivery
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: constraints.txt
+      - run: pip install -c constraints.txt -e ".[dev]"
+      - run: pip check
+      - run: ruff check .
+      - run: mypy app
+      - run: pytest tests/ -q --tb=short
+      - name: Scan tracked files for accidentally committed secrets
+        run: |
+          detect-secrets scan --exclude-files '(^|/)package-lock\.json$' > "$RUNNER_TEMP/secret-scan.json"
+          python - "$RUNNER_TEMP/secret-scan.json" <<'PY'
+          import json, sys
+          flagged = json.load(open(sys.argv[1], encoding="utf-8"))["results"]
+          if flagged:
+              print("Potential secrets in tracked files (values not printed):")
+              for filename, findings in flagged.items():
+                  print(filename, [f["line_number"] for f in findings])
+              raise SystemExit(1)
+          PY
+      - name: Audit locked production Python dependencies
+        run: |
+          python -m venv "$RUNNER_TEMP/dhrubobid-audit"
+          "$RUNNER_TEMP/dhrubobid-audit/bin/pip" install pip-audit==2.10.1
+          # Audit the actual constrained runtime, not the dependencies of the scanner or test tools.
+          python -m venv "$RUNNER_TEMP/dhrubobid-runtime"
+          "$RUNNER_TEMP/dhrubobid-runtime/bin/pip" install -c constraints.txt .
+          "$RUNNER_TEMP/dhrubobid-runtime/bin/pip" freeze --exclude-editable --exclude dhrubobid-ai > "$RUNNER_TEMP/runtime-requirements.txt"
+          "$RUNNER_TEMP/dhrubobid-audit/bin/pip-audit" --requirement "$RUNNER_TEMP/runtime-requirements.txt" --no-deps --disable-pip
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm exec -- tsc --noEmit
+      - run: npm run test -- --run
+      - run: npm run build
+        env:
+          VITE_API_BASE: /api/v1
+      - run: npm audit --omit=dev --audit-level=high
+
+  images:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.PUBLISH_IMAGES == 'true'
+    needs: [backend, frontend]
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      api_image: ${{ steps.refs.outputs.repo }}-api@${{ steps.api.outputs.digest }}
+      web_image: ${{ steps.refs.outputs.repo }}-web@${{ steps.web.outputs.digest }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: for script in deploy/*.sh; do bash -n "$script"; done
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: refs
+        run: echo "repo=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+      - id: api
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.refs.outputs.repo }}-api:${{ github.sha }}
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          provenance: true
+          sbom: true
+          cache-from: type=gha,scope=dhrubobid-api
+          cache-to: type=gha,mode=max,scope=dhrubobid-api
+      - id: web
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: deploy/frontend.Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.refs.outputs.repo }}-web:${{ github.sha }}
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          provenance: true
+          sbom: true
+          cache-from: type=gha,scope=dhrubobid-web
+          cache-to: type=gha,mode=max,scope=dhrubobid-web
+
+  production:
+    if: vars.DEPLOY_ENABLED == 'true'
+    needs: [images]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    environment:
+      name: production
+      url: ${{ steps.verify.outputs.site_url }}
+    concurrency:
+      group: dhrubobid-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Deploy exact image digests over pinned SSH
+        env:
+          HOST: ${{ vars.DEPLOY_HOST }}
+          USERNAME: ${{ vars.DEPLOY_USER }}
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          API_IMAGE: ${{ needs.images.outputs.api_image }}
+          WEB_IMAGE: ${{ needs.images.outputs.web_image }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ $HOST =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ && $USERNAME =~ ^[a-z_][a-z0-9_]*$ ]]
+          [[ $API_IMAGE =~ ^ghcr\.io/[a-z0-9._-]+/[a-z0-9._-]+-api@sha256:[a-f0-9]{64}$ ]]
+          [[ $WEB_IMAGE =~ ^ghcr\.io/[a-z0-9._-]+/[a-z0-9._-]+-web@sha256:[a-f0-9]{64}$ ]]
+          [[ $GITHUB_SHA =~ ^[a-f0-9]{40}$ && -n $SSH_KEY && -n $KNOWN_HOSTS ]]
+          umask 077
+          keydir=$(mktemp -d)
+          trap 'rm -rf "$keydir"' EXIT
+          printf '%s\n' "$SSH_KEY" > "$keydir/key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$keydir/known_hosts"
+          ssh -nT -i "$keydir/key" -o IdentitiesOnly=yes -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$keydir/known_hosts" \
+            -o ConnectTimeout=10 "$USERNAME@$HOST" \
+            "/usr/local/bin/dhrubobid-receive $API_IMAGE $WEB_IMAGE $GITHUB_SHA"
+      - id: verify
+        name: Confirm public HTTPS, Mongo readiness, and OpenAPI
+        env:
+          SITE: ${{ vars.PRODUCTION_SITE }}
+          API_IMAGE: ${{ needs.images.outputs.api_image }}
+          WEB_IMAGE: ${{ needs.images.outputs.web_image }}
+        run: |
+          set -euo pipefail
+          [[ $SITE =~ ^([A-Za-z0-9-]+\.)+[A-Za-z0-9-]+$ ]]
+          curl --proto '=https' --fail --silent --show-error --max-time 15 "https://$SITE/api/v1/health/ready"
+          curl --proto '=https' --fail --silent --show-error --max-time 15 "https://$SITE/openapi.json" |
+            jq -e '.paths | has("/api/v1/tenders")' >/dev/null
+          {
+            printf '### Deployment verified\n\n'
+            printf '* API: https://%s/api/v1\n* Swagger UI: https://%s/docs\n' "$SITE" "$SITE"
+            printf '* Application commit: `%s`\n' "$GITHUB_SHA"
+            printf '* API image: `%s`\n* Web image: `%s`\n' "$API_IMAGE" "$WEB_IMAGE"
+            printf '* Checks: public HTTPS, Mongo readiness, OpenAPI routes. Run authenticated data/model smoke before publishing a release.\n'
+          } >> "$GITHUB_STEP_SUMMARY"
+          printf 'site_url=https://%s\n' "$SITE" >> "$GITHUB_OUTPUT"
